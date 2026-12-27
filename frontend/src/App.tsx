@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from './supabaseClient'
 import './App.css'
-
+import CustomerDashboard from './CustomerDashboard'
 const products = [
   { name: 'Macadamia Nuts', category: 'Our Specialty', price: 'Rs. 1,200 / kg', emoji: '🥜', description: 'Premium macadamia nuts, carefully selected for freshness and quality.' },
   { name: 'Fresh Tomatoes', category: 'Vegetables', price: 'Rs. 80 / kg', emoji: '🍅', description: 'Fresh, juicy tomatoes, perfect for cooking and salads.' },
@@ -30,6 +30,7 @@ const [authMessage, setAuthMessage] = useState('')
 const [checkoutOpen, setCheckoutOpen] = useState(false)
 const [myOrdersOpen, setMyOrdersOpen] = useState(false)
 const [myOrders, setMyOrders] = useState<any[]>([])
+const [dashboardOpen, setDashboardOpen] = useState(false)
 const [ordersLoading, setOrdersLoading] = useState(false)
 
 const handleCheckout = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -67,7 +68,13 @@ const handleCheckout = async (e: React.FormEvent<HTMLFormElement>) => {
       Number(product.price.replace(/[^\d]/g, '')) *
       cart[product.name],
   }))
+  const confirmed = window.confirm(
+  'Are you sure you want to place this order?'
+)
 
+if (!confirmed) {
+  return
+}
   const { error } = await supabase.from('orders').insert({
     user_id: user.id,
     customer_name: customerName,
@@ -95,19 +102,43 @@ const loadMyOrders = async () => {
 
   setOrdersLoading(true)
 
-  const { data, error } = await supabase
-    .from('orders')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
+  try {
+    const { data: sessionData, error: sessionError } =
+      await supabase.auth.getSession()
 
-  if (error) {
-    alert('Could not load orders: ' + error.message)
-  } else {
-    setMyOrders(data || [])
+    if (sessionError) throw sessionError
+
+    const token = sessionData.session?.access_token
+
+    if (!token) {
+      throw new Error('Please log in again.')
+    }
+
+    const response = await fetch(
+      'http://localhost:5000/api/orders',
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    )
+
+    const result = await response.json()
+
+    if (!response.ok) {
+      throw new Error(result.message || 'Could not load orders.')
+    }
+
+    setMyOrders(result.orders || [])
+  } catch (error) {
+    alert(
+      error instanceof Error
+        ? error.message
+        : 'Could not load orders.'
+    )
+  } finally {
+    setOrdersLoading(false)
   }
-
-  setOrdersLoading(false)
 }
 
  
@@ -115,13 +146,17 @@ const loadMyOrders = async () => {
 
 useEffect(() => {
   supabase.auth.getSession().then(({ data }) => {
-    setUser(data.session?.user ?? null)
+    const currentUser = data.session?.user ?? null
+    setUser(currentUser)
+    setDashboardOpen(Boolean(currentUser))
   })
 
   const {
     data: { subscription },
   } = supabase.auth.onAuthStateChange((_event, session) => {
-    setUser(session?.user ?? null)
+    const currentUser = session?.user ?? null
+    setUser(currentUser)
+    setDashboardOpen(Boolean(currentUser))
   })
 
   return () => subscription.unsubscribe()
@@ -164,7 +199,8 @@ const handleAuth = async (e: React.FormEvent<HTMLFormElement>) => {
       if (error) throw error
 
       setLoginOpen(false)
-      setAuthMessage('Welcome back!')
+setDashboardOpen(true)
+setAuthMessage('Welcome back!')
     }
   } catch (error) {
     setAuthError(error instanceof Error ? error.message : 'Something went wrong.')
@@ -220,6 +256,33 @@ const cartTotal = cartItems.reduce((total, product) => {
     setLoginOpen(true)
   }
 
+ if (dashboardOpen && user) {
+  return (
+    <CustomerDashboard
+      user={user}
+      orders={myOrders}
+      loading={ordersLoading}
+      cartCount={cartCount}
+      onBack={() => setDashboardOpen(false)}
+      onOpenCart={() => setCartOpen(true)}
+      onRefresh={loadMyOrders}
+      onLogout={async () => {
+        const { error } = await supabase.auth.signOut()
+
+        if (error) {
+          alert(error.message)
+        } else {
+          setUser(null)
+          setDashboardOpen(false)
+          setMyOrdersOpen(false)
+        }
+      }}
+    />
+  )
+}
+
+ 
+
   return (
     <div className="app">
       <header className="navbar">
@@ -259,6 +322,15 @@ const cartTotal = cartItems.reduce((total, product) => {
   }}
 >
   My Orders
+</button>
+<button
+  className="login-button"
+  onClick={() => {
+    setDashboardOpen(true)
+    loadMyOrders()
+  }}
+>
+  My Dashboard
 </button>
     <button
       className="login-button"
